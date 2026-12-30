@@ -75,3 +75,8 @@ ignore = ["B905"]  # zip() without strict=: the lengths are equal by constructio
 testpaths = ["tests"]
 markers = ["validation: statistical validation by simulation (slow): python -m pytest -m validation tests/validation"]
 addopts = "-m 'not validation'"
+
+# `skylos done` (CI workflow skylos.yml): runs the ordinary suite and checks that a change keeps its tests intact.
+# Skylos reads these settings from the base branch only, so a pull request cannot loosen them.
+[tool.skylos.done]
+test_budget_seconds = 1800
