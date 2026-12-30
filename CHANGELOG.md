@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Pull requests are also checked with Skylos (`.github/workflows/skylos.yml`): new dead code, security, secrets
+  and quality findings on the changed lines, and tests that were deleted, skipped, weakened or special-cased.
+
 ## 1.2.1 (2026-11-06)
 
 Fixes found by profiling a table with planted problems (a churn table, a two-table shop) and the Berka bank data:

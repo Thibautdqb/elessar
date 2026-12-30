@@ -1,0 +1,37 @@
+name: Skylos
+
+# Static analysis of what a pull request adds (dead code, security, secrets, quality) and integrity of its tests
+# (no test deleted, skipped, weakened or special-cased). Findings already on main do not count. Everything runs
+# on the runner: no account, no upload.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  PYTHONHASHSEED: "0"
+  MPLBACKEND: Agg
+
+jobs:
+  skylos:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]" "skylos==5.14.0"
+      - name: New findings on the changed lines
+        run: skylos . -a --diff "origin/${{ github.base_ref }}" --gate --format github
+      - name: Tests intact and passing
+        run: |
+          set -o pipefail
+          skylos done --base "origin/${{ github.base_ref }}" --format markdown . | tee -a "$GITHUB_STEP_SUMMARY"
