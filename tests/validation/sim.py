@@ -126,13 +126,17 @@ def null_profile(item: tuple[int, int, int]) -> dict[str, tuple[int, int]]:
     return null_events(v)
 
 
-def null_rates(seed: int, sizes: tuple[int, ...], runs: int) -> dict[int, dict[str, tuple[int, int]]]:
-    """``{n: {event: (fired, trials)}}`` over ``runs`` clean tables per size, on every core where forking is safe."""
+def null_rates(seed: int, sizes: tuple[int, ...], runs: int, start: int = 0) -> dict[int, dict[str, tuple[int, int]]]:
+    """``{n: {event: (fired, trials)}}`` over ``runs`` clean tables per size, on every core where forking is safe.
+
+    The tables are replications ``start`` to ``start + runs - 1`` of the seeded stream, so a later call with
+    ``start`` past the first ``runs`` draws fresh tables that extend the same stream.
+    """
     import os
 
     from elessar.parallel import TaskError, run_tasks
 
-    items = [(seed, n, r) for n in sizes for r in range(runs)]
+    items = [(seed, n, r) for n in sizes for r in range(start, start + runs)]
     results = run_tasks(null_profile, items, os.cpu_count() or 1)
     failed = [res.error for res in results if isinstance(res, TaskError)]
     assert not failed, failed[:3]
@@ -143,4 +147,17 @@ def null_rates(seed: int, sizes: tuple[int, ...], runs: int) -> dict[int, dict[s
             out[n][key] = (f + fired, t + trials)
     for n in sizes:  # an alert absent from a table did not fire there: one trial per table (tests count their runs)
         out[n] = {k: (f, runs if k.startswith(ALERT_EVENTS) else t) for k, (f, t) in out[n].items()}
+    return out
+
+
+def merge_rates(a: dict[int, dict[str, tuple[int, int]]], b: dict[int, dict[str, tuple[int, int]]],
+                runs: dict[int, int]) -> dict[int, dict[str, tuple[int, int]]]:
+    """Two ``null_rates`` results on disjoint tables added together; ``runs`` is the total of tables per size."""
+    out = {n: dict(events) for n, events in a.items()}
+    for n, events in b.items():
+        for key, (fired, trials) in events.items():
+            f, t = out.setdefault(n, {}).get(key, (0, 0))
+            out[n][key] = (f + fired, t + trials)
+    for n in b:  # an alert seen in only one of the two runs still had one trial per table in both
+        out[n] = {k: (f, runs[n] if k.startswith(ALERT_EVENTS) else t) for k, (f, t) in out[n].items()}
     return out

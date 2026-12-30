@@ -22,12 +22,13 @@ from elessar.preparation import magnitude_mix
 from elessar.quality import correlation_alerts, row_order_alert
 from elessar.stats import _autocorr
 
-from .sim import NULL_SIZES, null_rates, upper
+from .sim import NULL_SIZES, merge_rates, null_rates, upper
 
 pytestmark = pytest.mark.validation
 CFG = StoneConfig()
 STREAM = int(os.environ.get("ELESSAR_VALIDATION_SEED_OFFSET", "0"))
 RUNS = 300
+CONFIRM = 3 * RUNS  # fresh tables drawn only for a size where a test crosses its bound
 
 # alerts raised only when a test of the family rejects at alpha (after its multiplicity correction)
 TEST_ALERTS = {
@@ -52,32 +53,53 @@ def _pooled(rates: dict[int, dict[str, tuple[int, int]]], key: str) -> tuple[int
     return sum(rates[n].get(key, (0, 0))[0] for n in rates), sum(rates[n].get(key, (0, 0))[1] for n in rates)
 
 
-def _missingness_alerts(by_n: dict[str, tuple[int, int]]) -> tuple[int, int]:
+def _missingness_alerts(by_n: dict[str, tuple[int, int]], runs: int) -> tuple[int, int]:
     """One column or several: the two wordings of the same alert, never both in one table."""
     fired = sum(by_n.get(k, (0, 0))[0] for k in ("alert: missingness depends on", "alert: missing values are"))
-    return fired, RUNS
+    return fired, runs
 
 
-def test_tests_reject_at_most_alpha_on_clean_data(rates, record) -> None:  # noqa: ANN001
-    """Raw p-values of every test, and the family decisions (BH, Bonferroni), on data where every null holds."""
-    alpha = CFG.alpha
-    measured, too_high = {}, []
-    keys = sorted({k for n in rates for k in rates[n] if k.endswith("(raw p)") or k in FAMILIES or k in TEST_ALERTS})
+def _checks(rates: dict[int, dict[str, tuple[int, int]]], keys: list[str],
+            runs: dict[int, int]) -> list[tuple[str, int | str, int, int]]:
+    """``(test, n, fired, trials)`` for every test and family at each size and pooled, and the missingness alert."""
+    out = []
     for key in keys:
         for n in (*NULL_SIZES, "pooled"):
             fired, trials = _pooled(rates, key) if n == "pooled" else rates[n].get(key, (0, 0))
-            if not trials:
-                continue
-            measured[f"{key} | n={n}"] = {"rate": fired / trials, "trials": trials}
-            if fired / trials > upper(alpha, trials):
-                too_high.append((key, n, fired, trials))
+            if trials:
+                out.append((key, n, fired, trials))
     for n in NULL_SIZES:
-        fired, trials = _missingness_alerts(rates[n])
-        measured[f"non-random missingness alert | n={n}"] = {"rate": fired / trials, "trials": trials}
-        if fired / trials > upper(alpha, trials):
-            too_high.append(("non-random missingness alert", n, fired, trials))
-    record(runs_per_size=RUNS, sizes=list(NULL_SIZES), alpha=alpha, bound="alpha + 3 binomial standard errors",
-           families=dict(TEST_ALERTS), rates=measured)
+        out.append(("non-random missingness alert", n, *_missingness_alerts(rates[n], runs[n])))
+    return out
+
+
+def test_tests_reject_at_most_alpha_on_clean_data(rates, record) -> None:  # noqa: ANN001
+    """Raw p-values of every test, and the family decisions (BH, Bonferroni), on data where every null holds.
+
+    About a hundred checks are made, each against alpha + 3 binomial standard errors. At alpha = 0.05 and 300
+    tables that bound is 26.3 rejections, and a test at exactly 5% reaches 27 with probability 0.26%, so one
+    calibrated test or another crosses it in a sizeable share of runs (Anderson-Darling at n = 5,000, 27 of
+    300, on one seed stream; 4.8% over 20,000 direct draws). A check that crosses the bound is therefore
+    confirmed: its size gets CONFIRM more tables from the same seeded stream, and it fails if the rate over
+    all RUNS + CONFIRM tables exceeds the bound for that larger count (0.069 for 1,200 tables). The bound is
+    not widened: a test at 8% whose first 300 tables cross it still fails in about 98% of confirmations.
+    """
+    alpha = CFG.alpha
+    runs = dict.fromkeys(NULL_SIZES, RUNS)
+    keys = sorted({k for n in rates for k in rates[n] if k.endswith("(raw p)") or k in FAMILIES or k in TEST_ALERTS})
+    too_high = [c for c in _checks(rates, keys, runs) if c[2] / c[3] > upper(alpha, c[3])]
+    first = list(too_high)
+    if too_high:
+        sizes = tuple(s for s in NULL_SIZES if any(n in (s, "pooled") for _, n, _, _ in too_high))
+        runs.update(dict.fromkeys(sizes, RUNS + CONFIRM))
+        rates = merge_rates(rates, null_rates(4_000 + STREAM, sizes, CONFIRM, start=RUNS), runs)
+        flagged = {(key, n) for key, n, _, _ in too_high}
+        too_high = [c for c in _checks(rates, keys, runs)
+                    if (c[0], c[1]) in flagged and c[2] / c[3] > upper(alpha, c[3])]
+    measured = {f"{key} | n={n}": {"rate": fired / trials, "trials": trials}
+                for key, n, fired, trials in _checks(rates, keys, runs)}
+    record(runs_per_size=runs, sizes=list(NULL_SIZES), alpha=alpha, bound="alpha + 3 binomial standard errors",
+           confirmed=[list(c) for c in first], families=dict(TEST_ALERTS), rates=measured)
     assert not too_high, too_high
 
 

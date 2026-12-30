@@ -33,7 +33,12 @@ count with many ties, categories of 4 and 3 levels whose smallest level is 5%), 
 completely at random, and a binary target (30% positive) unrelated to everything. For each alert and each
 test, it counts the share of tables (or of test runs) where the alert fires or the test rejects. The bound is
 alpha + 3 binomial standard errors (0.088 for 300 tables, tighter for pooled test runs), at each size and
-pooled. A fast version runs in the ordinary suite (`tests/test_null_alerts.py`).
+pooled. With about a hundred such checks, a test at exactly 5% crosses the bound for 300 tables by chance in
+0.26% of runs, so some calibrated test crosses it in a sizeable share of runs. A check that crosses it is
+confirmed on 900 more tables from the same seeded stream, and fails if the rate over the 1,200 tables exceeds
+the bound for 1,200 (0.069). This lowers the chance-failure rate of a check from 0.26% to 0.02%. The power to
+catch a test that really rejects at 8% goes from 0.290 to 0.287. A fast version runs in the ordinary suite
+(`tests/test_null_alerts.py`).
 
 Tests at alpha = 0.05 and the alerts they decide (share of tables, n = 30 / 200 / 5,000):
 
