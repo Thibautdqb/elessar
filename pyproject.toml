@@ -80,3 +80,7 @@ addopts = "-m 'not validation'"
 # Skylos reads these settings from the base branch only, so a pull request cannot loosen them.
 [tool.skylos.done]
 test_budget_seconds = 1800
+# the validation simulations (marker `validation`) run in their own workflow, not in this check: excluded by
+# path, which Skylos accepts as a base selection (it does not trust the marker, because
+# tests/validation/conftest.py defines a pytest hook)
+test_command = ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "--ignore", "tests/validation"]
