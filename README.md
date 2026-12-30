@@ -346,6 +346,8 @@ to another table: identifiers allocated in step look alike without being linked.
 Each tree below is the code's own order of questions; the first *yes* decides. Thresholds are constants in the
 code and fields of `StoneConfig`. How well these decisions hold against a known truth (type I errors, number of
 factors, trends under autocorrelation, public datasets) is measured in [VALIDATION.md](https://github.com/thibautdqb/elessar/blob/main/VALIDATION.md).
+How often each alert fires and each test rejects on clean tables, where nothing is wrong, is listed in the
+[scientific contract](docs/SCIENTIFIC_CONTRACT.md#false-alarms-on-clean-data).
 
 ### 1. The type of a column
 
@@ -581,7 +583,9 @@ Association alone does not establish leakage: inspect provenance and availabilit
 Three warnings point to it: a feature, or the fact that a feature is filled, that gives the target almost alone
 (|association| or Gini = |2·AUC - 1| at least `leakage_threshold`, 0.98: high); features that separate it almost
 alone (at least `leakage_warning`, 0.9: one medium alert listing them); and a near-perfect held-out score of the
-kept features (0.99 or more: medium). Data cannot tell a leak from a very strong predictor; the alerts say so.
+kept features (0.99 or more: medium). The first two also need the association to be significant (BH-adjusted
+p below alpha, or no p-value at all for serial rows): with two positive rows in thirty, a noise column separates
+the target with AUC 0.98 by chance. Data cannot tell a leak from a very strong predictor; the alerts say so.
 
 Screening/stationarity choices are not all refitted inside every inner fold. The unused final test measures
 the outcome of that complete adaptive procedure; it does not make the internal CV fully nested. A chronological
@@ -605,7 +609,8 @@ weekdays, quarters, 1-5 integer scales, ordered categoricals), `datetime`, `date
   (95 % CI from order statistics), std, var, sem, CV, min/max/range/sum, quantiles 1–99 %, IQR, MAD, 10 % trimmed
   mean, geometric and harmonic means, skewness, excess kurtosis, zeros, negatives, infinities, outliers (1.5×IQR,
   |z| > 3, modified z > 3.5), decimals, heaping (excess of round values, mixed-precision aware), monotonicity,
-  lag-1 autocorrelation in row order with its p-value, bimodality coefficient, number of KDE modes
+  lag-1 autocorrelation in row order with its p-value (the "rows are ordered" alert needs |r1| >= 0.3 and a
+  p-value below alpha divided by the number of numeric columns, Bonferroni), bimodality coefficient, number of KDE modes
 - *categorical / boolean*: cardinality, entropy, normalized entropy, Gini impurity, imbalance ratio, chi-square
   test of equal frequencies, share of True with its Wilson CI, rare categories, labels that differ only by case /
   spaces / accents, string lengths
@@ -672,7 +677,7 @@ Groups of columns with mean |Spearman| ≥ 0.7 are proposed for combination.
 (numbers or dates as text, mixed types, stray spaces, a file without a header row), misspellings (case, accents,
 spaces, and 1-2 typos found with a **BK-tree** on the edit distance), duplicates (also ignoring identifier
 columns, compared with the count chance gives: tables drawn to keep each column's values and its strongest link to
-another column, a Chow-Liu tree; only an excess is a record entered twice), consistency (mixed units, values on two scales ~100× or 1000× apart), missing data (strategy by type and
+another column, a Chow-Liu tree; only an excess is a record entered twice), consistency (mixed units, values on two scales ~100× or 1000× apart, at least 5 values on each and an empty stretch of a factor 2 between them), missing data (strategy by type and
 by missingness mechanism), outliers to remove or reassign. *Transformation*: bucketing (numeric cut points from a
 decision tree on the target; labels merged by an adaptive binary tree whose ordering and cuts are selected on one half of the rows and
 confirmed on independent rows (at most seven tests with a Bonferroni familywise bound under IID assumptions), decomposition (dates into calendar parts, dates of birth into ages, lists

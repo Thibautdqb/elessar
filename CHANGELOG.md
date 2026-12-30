@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- False alarms on clean data, found by a new audit (`tests/validation/test_null_alerts.py`: 300 clean tables per
+  size, n = 30, 200 and 5,000; rates listed in `docs/SCIENTIFIC_CONTRACT.md`):
+  - "rows are ordered" applied one 5% test per numeric column and fired on 18% of clean 30-row tables. Its
+    p-value threshold is now alpha divided by the number of numeric columns (Bonferroni): 4.7%.
+  - "values on two scales" took the values of one population that reach down to zero for a second scale
+    (8.7% of clean tables of 200 rows, up to 26% of normal or half-normal columns). It now needs at least 5
+    values on each scale and an empty stretch of a factor 2 between them.
+  - The target leakage alerts now also need the association to be significant (BH), as the missing-indicator
+    ones already did. With 2 positive rows in 30, a noise feature raised one in 6.8% of tables (now 3.7%).
 - Feature selection with a categorical or boolean target works again on scikit-learn 1.10, which removed the
   `penalty` argument of `LogisticRegression` (it raised `TypeError`). The L1 and L2 logistic models are built for
   the installed version: `penalty` and `C` up to 1.7, `l1_ratio` and `C` on 1.8 and 1.9, `l1_ratio` and
