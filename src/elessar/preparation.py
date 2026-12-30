@@ -242,25 +242,35 @@ def tree_bins(x: pd.Series, y: pd.Series, regression: bool, cfg: StoneConfig) ->
 
 # ------------------------------------------------------------------------------------------- detectors
 def magnitude_mix(x: pd.Series) -> dict[str, Any] | None:
-    """Two clusters of values about 100x or 1000x apart (g and kg, % and fraction): mixed scales."""
+    """Two clusters of values about 100x or 1000x apart (g and kg, % and fraction): mixed scales.
+
+    The two scales must be separated by an empty stretch of at least a factor of 2 (0.3 on the log10 scale) and
+    hold at least 5 values each. Without it, the values of one population that reach down to zero passed for a
+    second scale: in log space, the lowest 2% of a density that is positive at 0 look like a tight cluster about
+    two decades below the rest (log10 spread 0.43). That flagged 3% to 26% of clean normal, Student t, uniform
+    and half-normal columns."""
     v = x.replace([np.inf, -np.inf], np.nan).dropna()
     v = v[v > 0]
     if len(v) < 30 or v.nunique() < 10:
         return None
     lg = np.sort(np.log10(v.to_numpy(dtype="float64")))
+    least = max(0.02 * len(lg), 5)
     best = None
     for q in np.linspace(0.02, 0.98, 49):  # Otsu split in log space
         cut = np.quantile(lg, q)
         a, b = lg[lg <= cut], lg[lg > cut]
-        if len(a) < 0.02 * len(lg) or len(b) < 0.02 * len(lg):
+        if len(a) < least or len(b) < least:
             continue
         gap = b.mean() - a.mean()
         spread = max(a.std(), b.std())
         if gap >= 1.8 and spread < 0.45 and (best is None or gap > best[0]):
-            best = (gap, cut, len(a) / len(lg))
+            best = (gap, cut, len(a) / len(lg), a.mean(), b.mean())
     if best is None:
         return None
-    gap, cut, share = best
+    gap, cut, share, low, high = best
+    between = lg[(lg >= low) & (lg <= high)]
+    if len(between) > 1 and np.diff(between).max() < 0.3:
+        return None  # one continuous population, not two scales
     ratio = 10 ** round(gap)
     return {"ratio": int(ratio), "cut": float(10**cut), "share_low": 100 * share, "share_high": 100 * (1 - share)}
 

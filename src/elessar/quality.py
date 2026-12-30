@@ -769,14 +769,20 @@ def column_alerts(col: str, detail: dict[str, Any], config: StoneConfig | None =
 
 
 def row_order_alert(details: dict[str, dict[str, Any]], config: StoneConfig | None = None) -> list[dict[str, Any]]:
-    """One alert when numeric columns are strongly autocorrelated in row order (sorted file / time series)."""
+    """One alert when numeric columns are strongly autocorrelated in row order (sorted file / time series).
+
+    The family is every numeric column with a lag-1 test: Bonferroni over them keeps the chance that a table of
+    independent rows raises the alert below ``alpha`` (one test per column at ``alpha`` raised it for 18% of clean
+    tables of 30 rows and four numeric columns)."""
     cfg = config or StoneConfig()
+    tested = {col: d.get("stats", {}) for col, d in details.items()
+              if d.get("semantic_type") in NUMERIC_TYPES and d.get("stats", {}).get("autocorr_lag1_p") is not None}
+    level = cfg.alpha / max(len(tested), 1)
     hits = []
-    for col, d in details.items():
-        st = d.get("stats", {})
-        r1, p1 = st.get("autocorr_lag1"), st.get("autocorr_lag1_p")
+    for col, st in tested.items():
+        r1, p1 = st["autocorr_lag1"], st["autocorr_lag1_p"]
         monotonic = st.get("monotonic_increasing") or st.get("monotonic_decreasing")
-        if d.get("semantic_type") in NUMERIC_TYPES and r1 is not None and abs(r1) >= 0.3 and p1 < cfg.alpha and not monotonic:
+        if abs(r1) >= 0.3 and p1 < level and not monotonic:
             hits.append((abs(r1), f"{col} {r1:+.2f}"))
     if not hits:
         return []
@@ -857,6 +863,10 @@ def correlation_alerts(
                                  f"(p_adj={fmt_p(r.p_adjusted)}) -> add a missing-indicator feature"))
     assoc = correlations.get("target")
     if assoc is not None and not assoc.empty:
+        # a separation chance explains is no evidence of a leak: on 30 rows with few positives, a noise column
+        # reached an AUC of 0.98 (2 positives, BH-adjusted p 0.06). Kept when the p-value is unavailable (serial rows)
+        evidence = ~(pd.to_numeric(assoc["p_adjusted"], errors="coerce") >= cfg.alpha)
+        assoc = assoc[evidence]
         for r in assoc[assoc["leakage_suspect"]].itertuples(index=False):
             auc = f", AUC {r.auc:.3f}" if pd.notna(r.auc) else ""
             out.append(alert("high", r.feature, f"possible target leakage: {r.method} = {r.association:.3f}{auc} "
