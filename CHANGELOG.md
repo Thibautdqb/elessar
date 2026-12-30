@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Feature selection with a categorical or boolean target works again on scikit-learn 1.10, which removed the
+  `penalty` argument of `LogisticRegression` (it raised `TypeError`). The L1 and L2 logistic models are built for
+  the installed version: `penalty` and `C` up to 1.7, `l1_ratio` and `C` on 1.8 and 1.9, `l1_ratio` and
+  `alpha = 1/C` from 1.10. The grid over C and the reported strength (`lasso_alpha = 1/C`) are unchanged. From
+  1.10, binary targets use the `newton-cd-gram` solver instead of the deprecated liblinear: the same L1 problem,
+  without liblinear's penalty on the intercept, so the tuned strength can move by one grid step when
+  cross-validation scores are nearly tied.
+
 ## 1.2.1 (2026-11-06)
 
 Fixes found by profiling a table with planted problems (a churn table, a two-table shop) and the Berka bank data:
