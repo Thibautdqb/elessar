@@ -78,6 +78,56 @@ def _numeric_preprocessor() -> Any:
                      ("scale", StandardScaler())])
 
 
+def _logistic_api() -> str:
+    """How this scikit-learn names the logistic penalty, read from the signature of ``LogisticRegression``.
+
+    ``"penalty"`` (up to 1.7: ``penalty`` and ``C``), ``"l1_ratio"`` (1.8 and 1.9: ``penalty`` deprecated,
+    ``l1_ratio`` and ``C``) or ``"alpha"`` (from 1.10: ``l1_ratio`` and ``alpha``, ``penalty`` removed).
+    """
+    import inspect
+
+    from sklearn.linear_model import LogisticRegression
+
+    params = inspect.signature(LogisticRegression).parameters
+    if "alpha" in params:
+        return "alpha"
+    return "l1_ratio" if params["penalty"].default == "deprecated" else "penalty"
+
+
+def _logistic(C: float = 1.0, l1: bool = False, binary: bool = True, **kwargs: Any) -> Any:
+    """Logistic regression with an L1 (``l1``) or L2 penalty at inverse strength ``C``, on any supported
+    scikit-learn.
+
+    From 1.10 the strength is ``alpha = 1 / C``: the objective is the same (mean log-loss plus
+    ``alpha / n_samples`` times the penalty, i.e. the old ``C * sum(log-loss) + penalty`` divided by
+    ``C * n_samples``), so the fitted coefficients are unchanged. The L1 solver is liblinear (binary) or saga
+    (multinomial); liblinear is deprecated from 1.10 and replaced there by newton-cd-gram, which solves the
+    same problem without liblinear's penalised intercept.
+    """
+    from sklearn.linear_model import LogisticRegression
+
+    api = _logistic_api()
+    if l1:
+        kwargs["solver"] = ("newton-cd-gram" if api == "alpha" else "liblinear") if binary else "saga"
+    if api == "alpha":
+        return LogisticRegression(alpha=1 / C, l1_ratio=1.0 if l1 else 0.0, **kwargs)
+    if api == "l1_ratio":
+        return LogisticRegression(C=C, l1_ratio=1.0 if l1 else 0.0, **kwargs)
+    return LogisticRegression(C=C, penalty="l1" if l1 else "l2", **kwargs)
+
+
+def _logistic_grid(cs: np.ndarray, step: str = "model") -> dict[str, list[float]]:
+    """Grid-search parameters for ``_logistic`` models over inverse strengths ``cs``, in the same order."""
+    if _logistic_api() == "alpha":
+        return {f"{step}__alpha": [float(1 / c) for c in cs]}
+    return {f"{step}__C": [float(c) for c in cs]}
+
+
+def _logistic_c(model: Any) -> float:
+    """Inverse regularization strength C of a fitted ``_logistic`` model, whatever the scikit-learn version."""
+    return float(1 / model.alpha) if _logistic_api() == "alpha" else float(model.C)
+
+
 def _time_folds(codes: np.ndarray, n_splits: int) -> list[tuple[np.ndarray, np.ndarray]] | None:
     """Expanding-window folds over rows sorted in time, cut between two dates (``codes``: rank of each row's
     date), so that rows of one date are never on both sides; None when there are too few dates."""
@@ -357,7 +407,7 @@ def _rank_features(
     accepted for API compatibility but not used to choose this training design or its filter vote.
     See the module's limits on adaptive selection.
     """
-    from sklearn.linear_model import Lasso, LogisticRegression, Ridge
+    from sklearn.linear_model import Lasso, Ridge
     from sklearn.model_selection import GridSearchCV, KFold, StratifiedKFold, cross_val_score
     from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
     from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -549,22 +599,22 @@ def _rank_features(
             small_cv = folds(3, rows)
             if small_cv is None:
                 return None
-            search = GridSearchCV(_cv_pipeline(LogisticRegression(
-                penalty="l1", solver="liblinear" if binary else "saga", max_iter=500, tol=1e-3,
-                random_state=rs), n_numeric), {"model__C": np.logspace(-4, 4, 6)},
-                cv=small_cv, scoring=scoring).fit(raw_tr[rows], y_tr[rows])
+            search = GridSearchCV(_cv_pipeline(_logistic(l1=True, binary=binary, max_iter=500, tol=1e-3,
+                                                         random_state=rs), n_numeric),
+                                  _logistic_grid(np.logspace(-4, 4, 6)),
+                                  cv=small_cv, scoring=scoring).fit(raw_tr[rows], y_tr[rows])
             # Refit on the final, outer-training coordinate system used below
             # to score and compare shadows (the tuning subset can be smaller).
             l1 = search.best_estimator_.named_steps["model"].fit(x_tr[rows], y_tr[rows])
             coef = np.abs(np.atleast_2d(l1.coef_)).sum(axis=0)
-            out["lasso_alpha"] = float(1 / l1.C)
+            out["lasso_alpha"] = 1 / _logistic_c(l1)
             scores["lasso"] = _held_out(l1, x_te, y_te, scoring)
         imp["lasso"] = _by_feature(coef, owners, features)
         if regression:
             refit = Lasso(alpha=lasso.alpha, max_iter=5_000).fit(with_shadows, y_tr)
         else:
-            refit = LogisticRegression(C=float(l1.C), penalty="l1", solver="liblinear" if binary
-                                       else "saga", max_iter=500, tol=1e-3, random_state=rs).fit(with_shadows[rows], y_tr[rows])
+            refit = _logistic(_logistic_c(l1), l1=True, binary=binary, max_iter=500, tol=1e-3,
+                              random_state=rs).fit(with_shadows[rows], y_tr[rows])
         sel["lasso"] = beats_shadows(np.abs(np.atleast_2d(refit.coef_)).sum(axis=0))
 
         # ridge / L2 logistic
@@ -576,8 +626,8 @@ def _rank_features(
             scores["ridge"] = _held_out(ridge, x_te, y_te, scoring)
             out["ridge_alpha"] = float(ridge.alpha)
         else:
-            search = GridSearchCV(_cv_pipeline(LogisticRegression(max_iter=500, tol=1e-3, random_state=rs), n_numeric),
-                                  {"model__C": np.logspace(-4, 4, 6)}, cv=small_cv,
+            search = GridSearchCV(_cv_pipeline(_logistic(max_iter=500, tol=1e-3, random_state=rs), n_numeric),
+                                  _logistic_grid(np.logspace(-4, 4, 6)), cv=small_cv,
                                   scoring=scoring).fit(raw_tr[rows], y_tr[rows])
             l2 = search.best_estimator_.named_steps["model"].fit(x_tr[rows], y_tr[rows])
             rcoef = np.abs(np.atleast_2d(l2.coef_)).sum(axis=0)
@@ -586,8 +636,8 @@ def _rank_features(
         if regression:
             refit = Ridge(alpha=float(ridge.alpha)).fit(with_shadows, y_tr)
         else:
-            refit = LogisticRegression(C=float(l2.C), max_iter=500, tol=1e-3, random_state=rs).fit(with_shadows[rows],
-                                                                                                    y_tr[rows])
+            refit = _logistic(_logistic_c(l2), max_iter=500, tol=1e-3, random_state=rs).fit(with_shadows[rows],
+                                                                                            y_tr[rows])
         sel["ridge"] = beats_shadows(np.abs(np.atleast_2d(refit.coef_)).sum(axis=0))
 
     if assoc is not None and not assoc.empty:
@@ -650,12 +700,16 @@ def _score(model: Any, x: np.ndarray, y: np.ndarray, scoring: str) -> float:
 
 def _lasso_path(x: np.ndarray, y: np.ndarray, owners: list[str], names: Any) -> pd.DataFrame:
     """Coefficients along the lasso path (rows = penalty, columns = the design columns that ever enter)."""
+    import inspect
+
     from sklearn.linear_model import lasso_path
 
-    try:
-        alphas, coefs, _ = lasso_path(x, y - y.mean(), n_alphas=60)
-    except TypeError:  # scikit-learn >= 1.7
+    # ``n_alphas`` is deprecated from scikit-learn 1.9 (removed in 1.11): ``alphas`` takes the count instead
+    n_alphas = inspect.signature(lasso_path).parameters.get("n_alphas")
+    if n_alphas is None or n_alphas.default == "deprecated":
         alphas, coefs, _ = lasso_path(x, y - y.mean(), alphas=60)
+    else:
+        alphas, coefs, _ = lasso_path(x, y - y.mean(), n_alphas=60)
     frame = pd.DataFrame(coefs.T, index=alphas, columns=list(names))
     frame = frame.loc[:, (frame.abs() > 1e-10).any()]
     order = frame.abs().max().sort_values(ascending=False).index[:12]
